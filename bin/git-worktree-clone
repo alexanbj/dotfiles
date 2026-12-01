@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+#
+# git-worktree-clone: clone a repo as a bare repo with git worktrees.
+# Based on https://dev.to/metal3d/git-worktree-like-a-boss-2j1b
+#
+# Usage: git-worktree-clone <repo-url> [directory]
+#
+# Result:
+#   <directory>/
+#     .bare/        the bare clone (all git data)
+#     .git          file containing "gitdir: ./.bare"
+#     <default>/    worktree for the default branch (e.g. main)
+#
+# Add more worktrees from <directory> with: git worktree add <branch>
+
+set -euo pipefail
+
+url="${1:-}"
+if [[ -z "$url" ]]; then
+  echo "Usage: git-worktree-clone <repo-url> [directory]" >&2
+  exit 1
+fi
+
+# Default the directory name to the repo name (strip trailing slash and .git).
+if [[ -n "${2:-}" ]]; then
+  target="$2"
+else
+  target="$(basename "${url%/}")"
+  target="${target%.git}"
+fi
+
+mkdir -p "$target"
+cd "$target"
+
+if [[ -n "$(ls -A)" ]]; then
+  echo "Error: '$target' is not empty." >&2
+  exit 1
+fi
+
+echo "Cloning $url into $PWD/.bare"
+git clone --bare "$url" .bare
+
+# Point the project root at the bare repo so `git worktree` works from here.
+printf 'gitdir: ./.bare\n' > .git
+
+# Bare clones don't map remote branches; do it so `origin/*` exists.
+git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+git fetch --all --prune
+
+default_branch="$(git symbolic-ref --short HEAD)"
+git worktree add "$default_branch"
+git -C "$default_branch" branch --set-upstream-to="origin/$default_branch" "$default_branch"
+
+echo
+echo "Done. '$default_branch' checked out in $PWD/$default_branch"
+echo "Add more worktrees with: cd $PWD && git worktree add <branch>"
